@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Apuntes</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="app">
+  <aside class="sidebar" id="sidebar">
+    <div class="side-top">
+      <button id="btn-new" class="primary" title="Nueva nota">+ Nueva nota</button>
+      <input id="search" type="search" placeholder="Buscar en las notas…" autocomplete="off">
+    </div>
+    <nav id="tree" class="tree" aria-label="Notas por semana y día"></nav>
+    <div class="side-bottom">
+      <span id="status" class="status"><span class="dot"></span><span id="status-text">Cargando…</span></span>
+      <button id="btn-settings" class="ghost" title="Conexión con GitHub">Ajustes</button>
+    </div>
+  </aside>
+
+  <main class="main">
+    <header class="meta">
+      <button id="btn-menu" class="ghost only-narrow" title="Mostrar notas">☰</button>
+      <div id="meta-label" class="meta-label"></div>
+      <div class="meta-actions">
+        <button id="btn-save" class="ghost" title="Guardar ahora (Ctrl+S)">Guardar</button>
+        <button id="btn-delete" class="ghost danger" title="Eliminar esta nota">Eliminar</button>
+      </div>
+    </header>
+    <div class="toolbar" id="toolbar">
+      <button data-cmd="bold" title="Negrita (Ctrl+B)"><b>N</b></button>
+      <button data-cmd="italic" title="Cursiva (Ctrl+I)"><i>K</i></button>
+      <span class="sep"></span>
+      <button data-cmd="h1" title="Título grande (o escribe # y espacio)">Título</button>
+      <button data-cmd="h2" title="Subtítulo (o escribe ## y espacio)">Subtítulo</button>
+      <button data-cmd="p" title="Texto normal">Texto</button>
+      <span class="sep"></span>
+      <button data-cmd="ul" title="Lista (o escribe - y espacio)">• Lista</button>
+      <button data-cmd="ol" title="Lista numerada (o escribe 1. y espacio)">1. Lista</button>
+      <button data-cmd="quote" title="Cita (o escribe > y espacio)">Cita</button>
+    </div>
+    <div class="editor-wrap">
+      <div id="editor" class="editor" contenteditable="true" spellcheck="true" data-ph="Escribe aquí… (puedes pegar imágenes con Ctrl+V)"></div>
+    </div>
+  </main>
+</div>
+
+<div id="toast" class="toast" role="status"></div>
+
+<dialog id="dlg">
+  <form method="dialog" id="dlg-form">
+    <h2>Conexión con GitHub</h2>
+    <p class="hint">Tus notas se guardan en un repositorio <b>privado</b> de tu cuenta. Este equipo guarda una copia propia; GitHub las sincroniza entre tus computadores.</p>
+    <label>Tu usuario de GitHub
+      <input id="cfg-owner" type="text" autocomplete="off" placeholder="miguelazoo-dotcom">
+    </label>
+    <label>Nombre del repositorio de notas
+      <input id="cfg-repo" type="text" autocomplete="off" placeholder="mis-apuntes">
+    </label>
+    <label>Token de acceso
+      <input id="cfg-token" type="password" autocomplete="off" placeholder="github_pat_…">
+    </label>
+    <p class="hint small">El token solo se guarda en este navegador y solo da acceso a ese repositorio.</p>
+    <p id="cfg-msg" class="msg"></p>
+    <div class="dlg-actions">
+      <button type="button" id="cfg-disconnect" class="ghost danger">Desconectar</button>
+      <span class="spacer"></span>
+      <button type="button" id="cfg-cancel" class="ghost">Cerrar</button>
+      <button type="button" id="cfg-save" class="primary">Probar y guardar</button>
+    </div>
+    <p class="hint small"><a href="#" id="cfg-local">Usar solo en este equipo, sin GitHub</a></p>
+  </form>
+</dialog>
+
+<script src="vendor/marked.min.js"></script>
+<script src="vendor/turndown.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
