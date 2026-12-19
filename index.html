@@ -12,6 +12,7 @@
     <div class="side-top">
       <button id="btn-new" class="primary" title="Nueva nota">+ Nueva nota</button>
       <input id="search" type="search" placeholder="Buscar en las notas…" autocomplete="off">
+      <button id="btn-tasks" class="tasks-btn" title="Todas las casillas sin marcar"><span>☑ Pendientes</span><span id="tasks-count" class="badge"></span></button>
     </div>
     <nav id="tree" class="tree" aria-label="Notas por semana y día"></nav>
     <div class="side-bottom">
@@ -40,7 +41,19 @@
       <button data-cmd="ul" title="Lista (o escribe - y espacio)">• Lista</button>
       <button data-cmd="ol" title="Lista numerada (o escribe 1. y espacio)">1. Lista</button>
       <button data-cmd="quote" title="Cita (o escribe > y espacio)">Cita</button>
+      <span class="sep"></span>
+      <button data-cmd="task" title="Casilla de tarea (o escribe [] y espacio)">☐ Tarea</button>
     </div>
+    <section id="tasks-view" class="tasks-view" aria-label="Pendientes">
+      <div class="tasks-inner">
+        <h2>Pendientes</h2>
+        <div class="chips" id="tasks-scope">
+          <button data-scope="week" class="chip active">Esta semana <span id="cnt-week"></span></button>
+          <button data-scope="all" class="chip">Todas las semanas <span id="cnt-all"></span></button>
+        </div>
+        <div id="tasks-list"></div>
+      </div>
+    </section>
     <div class="editor-wrap">
       <div id="editor" class="editor" contenteditable="true" spellcheck="true" data-ph="Escribe aquí… (puedes pegar imágenes con Ctrl+V)"></div>
     </div>

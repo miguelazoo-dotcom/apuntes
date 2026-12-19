@@ -72,6 +72,8 @@ const DB = (() => {
 /* ====================== estado ====================== */
 const notes = new Map();        // path -> {path, md, sha, baseMd, dirty, deleted, draft, updated}
 let current = null;             // path de la nota abierta
+let view = 'note';              // 'note' | 'tasks'
+let taskScope = 'week';
 let loadingEditor = false;
 const objectUrls = new Map();   // ruta de imagen -> blob: url
 
@@ -109,14 +111,18 @@ td.addRule('listItem', {
     return prefix + content + (node.nextSibling && !/\n$/.test(content) ? '\n' : '');
   },
 });
+td.addRule('checkbox', {
+  filter: (n) => n.nodeName === 'INPUT' && n.getAttribute('type') === 'checkbox',
+  replacement: (c, n) => (n.hasAttribute('checked') ? '[x] ' : '[ ] '),
+});
 td.addRule('emptyBlock', {
   filter: (n) => (n.nodeName === 'P' || n.nodeName === 'DIV') && n.childNodes.length === 1 && n.firstChild.nodeName === 'BR',
   replacement: () => '\n\n',
 });
 
 function htmlToMd(html) {
-  let md = td.turndown(html);
-  md = md.replace(/\\\n(\n|$)/g, '\n$1').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+  let md = td.turndown(html).replace(/\u00a0/g, ' ');
+  md = md.replace(/^(\s*(?:[-*]|\d+\.) )\[( |x)\]\s+/gm, '$1[$2] ').replace(/\\\n(\n|$)/g, '\n$1').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
   return md ? md + '\n' : '';
 }
 
@@ -144,6 +150,7 @@ function mdToEditor(md, notePath) {
   touched = false;
   const html = md.trim() ? sanitize(marked.parse(md)) : '<p><br></p>';
   ed.innerHTML = html;
+  ed.querySelectorAll('input[type=checkbox]').forEach((i) => i.removeAttribute('disabled'));
   ed.querySelectorAll('img').forEach((img) => {
     const src = img.getAttribute('src') || '';
     if (/^(https?:|data:|blob:)/i.test(src)) return;
@@ -268,6 +275,8 @@ async function openNote(path) {
   const n = notes.get(path);
   if (!n) return;
   current = path;
+  view = 'note';
+  document.body.classList.remove('view-tasks');
   localStorage.setItem('apuntes.last', path);
   mdToEditor(n.md, path);
   const d = dateOf(path);
@@ -289,7 +298,7 @@ async function newNote() {
   await flushEdit();
   // si ya hay una nota vacía abierta, se reutiliza
   const cur = current && notes.get(current);
-  if (cur && !cur.md.trim() && !cur.deleted) { ed.focus(); return; }
+  if (cur && !cur.md.trim() && !cur.deleted) { await openNote(current); ed.focus(); return; }
   const path = newPath();
   notes.set(path, { path, md: '', sha: null, baseMd: null, dirty: false, draft: true, created: Date.now(), updated: Date.now() });
   await openNote(path);
@@ -323,6 +332,7 @@ function renderTree() {
   renderTree.raf = requestAnimationFrame(() => { renderTree.raf = 0; drawTree(); });
 }
 function drawTree() {
+  updateTaskBadge();
   const q = $('#search').value.trim().toLowerCase();
   let list = [...notes.values()].filter((n) => !n.deleted && dateOf(n.path));
   if (q) list = list.filter((n) => n.md.toLowerCase().includes(q));
@@ -374,7 +384,7 @@ function drawTree() {
       b.append(dh);
       for (const n of days.get(d).sort((x, y) => (sortKey(x.path) < sortKey(y.path) ? 1 : -1))) {
         const it = document.createElement('button');
-        it.className = 'note-item' + (n.path === current ? ' active' : '') + (n.dirty ? ' pending' : '');
+        it.className = 'note-item' + (n.path === current && view === 'note' ? ' active' : '') + (n.dirty ? ' pending' : '');
         const t = document.createElement('span'); t.className = 't'; t.textContent = timeOf(n.path);
         const nm = document.createElement('span');
         const ti = titleOf(n.md);
@@ -389,6 +399,123 @@ function drawTree() {
     tree.append(w);
   }
 }
+
+
+/* ====================== pendientes ====================== */
+function parseTasks() {
+  const out = [];
+  for (const n of notes.values()) {
+    if (n.deleted || n.draft || !dateOf(n.path)) continue;
+    n.md.split('\n').forEach((ln, i) => {
+      const m = ln.match(/^\s*(?:[-*]|\d+\.)\s+\[( |x|X)\]\s*(.*)$/);
+      if (m) out.push({ path: n.path, line: i, done: m[1] !== ' ', text: m[2] });
+    });
+  }
+  return out;
+}
+const cleanTask = (t) => t.replace(/!\[[^\]]*\]\([^)]*\)/g, '[imagen]').replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/[*_`\\]/g, '').trim() || '(sin texto)';
+const inThisWeek = (path) => ymd(mondayOf(parseYmd(dateOf(path)))) === ymd(mondayOf(new Date()));
+function updateTaskBadge() {
+  const open = parseTasks().filter((t) => !t.done).length;
+  $('#tasks-count').textContent = open || '';
+  $('#btn-tasks').classList.toggle('active', view === 'tasks');
+}
+async function showTasks() {
+  await flushEdit();
+  view = 'tasks';
+  document.body.classList.add('view-tasks');
+  document.body.classList.remove('menu-open');
+  $('#meta-label').textContent = 'Pendientes';
+  drawTasks();
+  renderTree();
+}
+function drawTasks() {
+  const open = parseTasks().filter((t) => !t.done);
+  const week = open.filter((t) => inThisWeek(t.path));
+  $('#cnt-week').textContent = week.length;
+  $('#cnt-all').textContent = open.length;
+  document.querySelectorAll('#tasks-scope .chip').forEach((c) => c.classList.toggle('active', c.dataset.scope === taskScope));
+  const list = taskScope === 'week' ? week : open;
+  const box = $('#tasks-list');
+  box.textContent = '';
+  if (!list.length) {
+    const e = document.createElement('div');
+    e.className = 't-empty';
+    e.textContent = taskScope === 'week'
+      ? (open.length ? 'No quedan pendientes esta semana. Hay ' + open.length + ' de semanas anteriores en «Todas las semanas».' : 'No tienes casillas pendientes. Crea una con el botón «Tarea» o escribiendo [] y espacio.')
+      : 'No tienes casillas pendientes.';
+    box.append(e);
+    return;
+  }
+  const byDay = new Map();
+  for (const t of list) {
+    const d = dateOf(t.path);
+    if (!byDay.has(d)) byDay.set(d, new Map());
+    const nm = byDay.get(d);
+    if (!nm.has(t.path)) nm.set(t.path, []);
+    nm.get(t.path).push(t);
+  }
+  for (const d of [...byDay.keys()].sort().reverse()) {
+    const dh = document.createElement('div');
+    dh.className = 't-day' + (d === ymd(new Date()) ? ' today' : '');
+    dh.textContent = dayLabel(d);
+    box.append(dh);
+    const paths = [...byDay.get(d).keys()].sort((a, b) => (sortKey(a) < sortKey(b) ? 1 : -1));
+    for (const p of paths) {
+      const n = notes.get(p);
+      const nh = document.createElement('div');
+      nh.className = 't-note';
+      const a = document.createElement('a');
+      a.textContent = timeOf(p) + ' · ' + (titleOf(n.md) || 'Nota');
+      a.onclick = () => openNote(p);
+      nh.append(a);
+      box.append(nh);
+      for (const t of byDay.get(d).get(p).sort((x, y) => x.line - y.line)) {
+        const row = document.createElement('div');
+        row.className = 't-row';
+        const cb = document.createElement('input');
+        cb.type = 'checkbox';
+        const tx = document.createElement('span');
+        tx.className = 'tx';
+        tx.textContent = cleanTask(t.text);
+        tx.onclick = () => openNote(p);
+        cb.onchange = async () => {
+          const ok = await setTaskDone(p, t.line, cb.checked);
+          if (!ok) { cb.checked = !cb.checked; toast('Esa nota cambió; abre la lista de nuevo.'); drawTasks(); return; }
+          row.classList.toggle('done', cb.checked);
+        };
+        row.append(cb, tx);
+        box.append(row);
+      }
+    }
+  }
+}
+async function setTaskDone(path, line, done) {
+  await flushEdit();
+  const n = notes.get(path);
+  if (!n) return false;
+  const lines = n.md.split('\n');
+  if (!/^\s*(?:[-*]|\d+\.)\s+\[( |x|X)\]/.test(lines[line] || '')) return false;
+  lines[line] = lines[line].replace(/\[( |x|X)\]/, done ? '[x]' : '[ ]');
+  n.md = lines.join('\n');
+  n.updated = Date.now(); n.dirty = true;
+  await persist(n);
+  if (current === path) mdToEditor(n.md, path);
+  updateTaskBadge();
+  const week = parseTasks().filter((t) => !t.done);
+  $('#cnt-week').textContent = week.filter((t) => inThisWeek(t.path)).length;
+  $('#cnt-all').textContent = week.length;
+  renderTree();
+  scheduleSync();
+  return true;
+}
+$('#btn-tasks').onclick = showTasks;
+$('#tasks-scope').addEventListener('click', (e) => {
+  const c = e.target.closest('.chip');
+  if (!c) return;
+  taskScope = c.dataset.scope;
+  drawTasks();
+});
 
 /* ====================== GitHub ====================== */
 const encPath = (p) => p.split('/').map(encodeURIComponent).join('/');
@@ -596,6 +723,7 @@ async function sync() {
   } finally {
     syncing = false;
     renderTree();
+    if (view === 'tasks') drawTasks();
     if (again) { again = false; scheduleSync(800); }
   }
 }
@@ -655,12 +783,42 @@ function blockOf(node) {
   }
   return null;
 }
+const isTaskLi = (li) => li && li.nodeName === 'LI' && li.firstElementChild && li.firstElementChild.matches('input[type=checkbox]');
+function addCheckbox(li) {
+  const box = document.createElement('input');
+  box.type = 'checkbox';
+  const sp = document.createTextNode('\u00a0');
+  li.textContent = '';
+  li.append(box, sp);
+  const r = document.createRange(); r.setStart(sp, 1); r.collapse(true);
+  const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r);
+}
+function insertTask() {
+  ed.focus();
+  const sel = getSelection();
+  let li = sel.rangeCount ? blockOf(sel.anchorNode) : null;
+  if (!li || li.nodeName !== 'LI') {
+    document.execCommand('insertUnorderedList');
+    li = blockOf(getSelection().anchorNode);
+  }
+  if (li && li.nodeName === 'LI' && !isTaskLi(li)) {
+    const txt = li.textContent;
+    addCheckbox(li);
+    if (txt) { li.lastChild.textContent = '\u00a0' + txt; const r = document.createRange(); r.setStart(li.lastChild, li.lastChild.length); r.collapse(true); const s2 = getSelection(); s2.removeAllRanges(); s2.addRange(r); }
+  }
+}
 function markdownShortcut() {
   const sel = getSelection();
   if (!sel.rangeCount || !sel.isCollapsed) return;
   const block = blockOf(sel.anchorNode);
-  if (!block || block.nodeName === 'LI') return;
+  if (!block) return;
   const txt = block.textContent.replace(/\u00a0/g, ' ');
+  if (/^\[[ x]?\] $/.test(txt)) {
+    if (block.nodeName === 'LI') { if (!isTaskLi(block)) addCheckbox(block); }
+    else { block.innerHTML = '<br>'; const r = document.createRange(); r.setStart(block, 0); r.collapse(true); sel.removeAllRanges(); sel.addRange(r); insertTask(); }
+    return;
+  }
+  if (block.nodeName === 'LI') return;
   let m;
   if ((m = txt.match(/^(#{1,3}) $/))) apply(() => document.execCommand('formatBlock', false, 'h' + m[1].length));
   else if (/^[-*] $/.test(txt)) apply(() => document.execCommand('insertUnorderedList'));
@@ -675,12 +833,33 @@ function markdownShortcut() {
 }
 ed.addEventListener('input', (e) => {
   if (e.inputType === 'insertText' && e.data === ' ') markdownShortcut();
+  else if (e.inputType === 'insertParagraph') {
+    // Enter dentro de una tarea: la siguiente línea también es tarea
+    const li = blockOf(getSelection().anchorNode);
+    if (li && li.nodeName === 'LI' && !isTaskLi(li) && isTaskLi(li.previousElementSibling)) addCheckbox(li);
+  }
   onEdit();
+});
+ed.addEventListener('change', (e) => {
+  const b = e.target;
+  if (b && b.matches && b.matches('input[type=checkbox]')) {
+    if (b.checked) b.setAttribute('checked', ''); else b.removeAttribute('checked');
+    onEdit();
+  }
 });
 ed.addEventListener('keydown', (e) => {
   const mod = e.ctrlKey || e.metaKey;
   if (mod && e.key.toLowerCase() === 's') { e.preventDefault(); saveNow(); }
   else if (mod && e.key.toLowerCase() === 'u') e.preventDefault();
+  else if (e.key === 'Enter' && !e.shiftKey) {
+    // Enter en una tarea vacía: sale de la lista
+    const li = blockOf(getSelection().anchorNode);
+    if (isTaskLi(li) && !li.textContent.trim()) {
+      li.innerHTML = '<br>';
+      const r = document.createRange(); r.setStart(li, 0); r.collapse(true);
+      const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r);
+    }
+  }
   else if (e.key === 'Tab') {
     e.preventDefault();
     const li = blockOf(getSelection().anchorNode);
@@ -727,6 +906,7 @@ $('#toolbar').addEventListener('click', (e) => {
   else if (c === 'ul') x('insertUnorderedList');
   else if (c === 'ol') x('insertOrderedList');
   else if (c === 'quote') x('formatBlock', 'blockquote');
+  else if (c === 'task') insertTask();
   onEdit();
 });
 
