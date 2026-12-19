@@ -13,6 +13,7 @@
       <button id="btn-new" class="primary" title="Nueva nota">+ Nueva nota</button>
       <input id="search" type="search" placeholder="Buscar en las notas…" autocomplete="off">
       <button id="btn-tasks" class="tasks-btn" title="Todas las casillas sin marcar"><span>☑ Pendientes</span><span id="tasks-count" class="badge"></span></button>
+      <div id="tags" class="tags" hidden></div>
     </div>
     <nav id="tree" class="tree" aria-label="Notas por semana y día"></nav>
     <div class="side-bottom">
@@ -26,6 +27,8 @@
       <button id="btn-menu" class="ghost only-narrow" title="Mostrar notas">☰</button>
       <div id="meta-label" class="meta-label"></div>
       <div class="meta-actions">
+        <button id="btn-pin" class="ghost" title="Fijar esta nota arriba de la barra lateral">Fijar</button>
+        <button id="btn-export" class="ghost" title="Juntar las notas de una semana en un solo archivo">Exportar</button>
         <button id="btn-save" class="ghost" title="Guardar ahora (Ctrl+S)">Guardar</button>
         <button id="btn-delete" class="ghost danger" title="Eliminar esta nota">Eliminar</button>
       </div>
@@ -84,6 +87,24 @@
       <button type="button" id="cfg-save" class="primary">Probar y guardar</button>
     </div>
     <p class="hint small"><a href="#" id="cfg-local">Usar solo en este equipo, sin GitHub</a></p>
+  </form>
+</dialog>
+
+<dialog id="dlg-export">
+  <form method="dialog">
+    <h2>Exportar notas</h2>
+    <p class="hint">Junta las notas en un solo archivo de texto, ordenado por día. Sirve para adjuntarlo en un chat con Claude, enviarlo o imprimirlo.</p>
+    <label>¿Qué exportar?
+      <select id="exp-week"></select>
+    </label>
+    <p class="hint small">Las imágenes no se incluyen; quedan indicadas como «[imagen: nombre]».</p>
+    <p id="exp-msg" class="msg"></p>
+    <div class="dlg-actions">
+      <span class="spacer"></span>
+      <button type="button" id="exp-close" class="ghost">Cerrar</button>
+      <button type="button" id="exp-copy" class="ghost">Copiar texto</button>
+      <button type="button" id="exp-dl" class="primary">Descargar</button>
+    </div>
   </form>
 </dialog>
 

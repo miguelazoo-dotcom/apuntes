@@ -74,6 +74,7 @@ const notes = new Map();        // path -> {path, md, sha, baseMd, dirty, delete
 let current = null;             // path de la nota abierta
 let view = 'note';              // 'note' | 'tasks'
 let taskScope = 'week';
+const activeTags = new Set();    // etiquetas usadas como filtro
 let loadingEditor = false;
 const objectUrls = new Map();   // ruta de imagen -> blob: url
 
@@ -146,6 +147,7 @@ function refreshEmptyFlag() {
 }
 
 function mdToEditor(md, notePath) {
+  md = bodyOf(md);
   loadingEditor = true;
   touched = false;
   const html = md.trim() ? sanitize(marked.parse(md)) : '<p><br></p>';
@@ -163,6 +165,7 @@ function mdToEditor(md, notePath) {
   });
   refreshEmptyFlag();
   loadingEditor = false;
+  highlightTags();
 }
 
 /* ====================== imágenes ====================== */
@@ -217,8 +220,14 @@ async function insertImage(file) {
 }
 
 /* ====================== utilidades de notas ====================== */
+// una nota fijada lleva un comentario invisible al inicio del archivo; así la marca viaja con la nota
+const PIN = '<!--fijada-->';
+const isPinned = (md) => md.startsWith(PIN);
+const bodyOf = (md) => (md.startsWith(PIN) ? md.slice(PIN.length).replace(/^\n/, '') : md);
+const withPin = (body, pinned) => (pinned ? PIN + '\n' + body : body);
+
 function titleOf(md) {
-  for (const line of md.split('\n')) {
+  for (const line of bodyOf(md).split('\n')) {
     const t = line.replace(/^[#>\-*\d.\s]+/, '').replace(/[*_`\\]/g, '').trim();
     if (!t) continue;
     if (/^!\[\]\(/.test(line.trim())) return 'Imagen';
@@ -250,6 +259,7 @@ function onEdit() {
   if (loadingEditor || !current) return;
   touched = true;
   refreshEmptyFlag();
+  scheduleHighlight();
   clearTimeout(editTimer);
   editTimer = setTimeout(flushEdit, 350);
 }
@@ -257,7 +267,7 @@ async function flushEdit() {
   clearTimeout(editTimer); editTimer = 0;
   const n = current && notes.get(current);
   if (!n || loadingEditor || !touched) return;
-  const md = htmlToMd(ed.innerHTML);
+  const md = withPin(htmlToMd(ed.innerHTML), isPinned(n.md));
   if (md === n.md) { touched = false; return; }
   touched = false;
   n.md = md; n.updated = Date.now();
@@ -326,6 +336,69 @@ function latestNote() {
   return [...notes.values()].filter((n) => !n.deleted && !n.draft).sort((a, b) => (sortKey(a.path) < sortKey(b.path) ? 1 : -1))[0];
 }
 
+
+/* ====================== etiquetas ====================== */
+const tagKey = (s) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+const TAG_SRC = '(^|[\\s(])#(\\p{L}[\\p{L}\\p{N}_-]+)';
+function tagsOf(md) {
+  const out = new Map();
+  const clean = md.replace(/```[\s\S]*?```/g, ' ').replace(/`[^`\n]*`/g, ' ');
+  for (const m of clean.matchAll(new RegExp(TAG_SRC, 'gu'))) {
+    const label = m[2].toLowerCase().replace(/[-_]+$/, '');
+    if (label.length > 1) out.set(tagKey(label), label);
+  }
+  return out;
+}
+function highlightTags() {
+  if (!window.CSS || !CSS.highlights || typeof Highlight === 'undefined') return;
+  const ranges = [];
+  const w = document.createTreeWalker(ed, NodeFilter.SHOW_TEXT);
+  let node;
+  while ((node = w.nextNode())) {
+    for (const m of node.nodeValue.matchAll(new RegExp(TAG_SRC, 'gu'))) {
+      const start = m.index + m[1].length;
+      const r = new Range();
+      r.setStart(node, start); r.setEnd(node, start + 1 + m[2].length);
+      ranges.push(r);
+    }
+  }
+  CSS.highlights.set('tag', new Highlight(...ranges));
+}
+let hlTimer;
+const scheduleHighlight = () => { clearTimeout(hlTimer); hlTimer = setTimeout(highlightTags, 120); };
+function drawTags(all) {
+  const box = $('#tags');
+  const count = new Map(), label = new Map();
+  for (const n of all) for (const [k, l] of tagsOf(n.md)) { count.set(k, (count.get(k) || 0) + 1); if (!label.has(k)) label.set(k, l); }
+  for (const k of [...activeTags]) if (!count.has(k)) activeTags.delete(k);
+  box.textContent = '';
+  box.hidden = count.size === 0;
+  if (!count.size) return;
+  const keys = [...count.keys()].sort((a, b) => count.get(b) - count.get(a) || label.get(a).localeCompare(label.get(b), 'es'));
+  for (const k of keys) {
+    const b = document.createElement('button');
+    b.className = 'tag-chip' + (activeTags.has(k) ? ' active' : '');
+    b.title = count.get(k) + (count.get(k) === 1 ? ' nota' : ' notas');
+    b.innerHTML = '<span class="l"></span><span class="c"></span>';
+    b.querySelector('.l').textContent = '#' + label.get(k);
+    b.querySelector('.c').textContent = count.get(k);
+    b.onclick = () => { activeTags.has(k) ? activeTags.delete(k) : activeTags.add(k); renderTree(); if (view === 'tasks') drawTasks(); };
+    box.append(b);
+  }
+  if (activeTags.size) {
+    const x = document.createElement('button');
+    x.className = 'tag-chip clear';
+    x.textContent = '✕ Quitar filtro';
+    x.onclick = () => { activeTags.clear(); renderTree(); if (view === 'tasks') drawTasks(); };
+    box.append(x);
+  }
+}
+const matchesTags = (md) => {
+  if (!activeTags.size) return true;
+  const t = tagsOf(md);
+  return [...activeTags].every((k) => t.has(k));
+};
+
 /* ====================== barra lateral ====================== */
 function renderTree() {
   if (renderTree.raf) return;
@@ -333,17 +406,40 @@ function renderTree() {
 }
 function drawTree() {
   updateTaskBadge();
+  updatePinButton();
   const q = $('#search').value.trim().toLowerCase();
   let list = [...notes.values()].filter((n) => !n.deleted && dateOf(n.path));
+  drawTags(list);
+  if (activeTags.size) list = list.filter((n) => matchesTags(n.md));
   if (q) list = list.filter((n) => n.md.toLowerCase().includes(q));
   const tree = $('#tree');
   tree.textContent = '';
   if (!list.length) {
     const e = document.createElement('div');
     e.className = 'empty-tree';
-    e.textContent = q ? 'Sin resultados.' : 'Aún no hay notas.';
+    e.textContent = (q || activeTags.size) ? 'Sin resultados.' : 'Aún no hay notas.';
     tree.append(e);
     return;
+  }
+  const pinned = list.filter((n) => isPinned(n.md)).sort((a, b) => (titleOf(a.md) || '').localeCompare(titleOf(b.md) || '', 'es'));
+  if (pinned.length) {
+    const pb = document.createElement('div');
+    pb.className = 'pinned';
+    const ph = document.createElement('div');
+    ph.className = 'pin-h';
+    ph.textContent = '📌 Fijadas';
+    pb.append(ph);
+    for (const n of pinned) {
+      const it = document.createElement('button');
+      it.className = 'note-item' + (n.path === current && view === 'note' ? ' active' : '') + (n.dirty ? ' pending' : '');
+      const d = parseYmd(dateOf(n.path));
+      const t = document.createElement('span'); t.className = 't'; t.textContent = d.getDate() + ' ' + MESES[d.getMonth()];
+      const nm = document.createElement('span'); nm.className = 'n'; nm.textContent = titleOf(n.md) || 'Nota';
+      it.append(t, nm);
+      it.onclick = () => openNote(n.path);
+      pb.append(it);
+    }
+    tree.append(pb);
   }
   const weeks = new Map();
   for (const n of list) {
@@ -363,7 +459,7 @@ function drawTree() {
     const days = weeks.get(wk);
     const total = [...days.values()].reduce((a, v) => a + v.length, 0);
     const defOpen = wk === ymd(thisMon) || wk === ymd(prevMon);
-    const open = q ? true : (wk === curWeek ? saved[wk] !== false : (wk in saved ? saved[wk] : defOpen));
+    const open = (q || activeTags.size) ? true : (wk === curWeek ? saved[wk] !== false : (wk in saved ? saved[wk] : defOpen));
     const w = document.createElement('div');
     w.className = 'week' + (open ? ' open' : '');
     const h = document.createElement('button');
@@ -430,7 +526,7 @@ async function showTasks() {
   renderTree();
 }
 function drawTasks() {
-  const open = parseTasks().filter((t) => !t.done);
+  const open = parseTasks().filter((t) => !t.done && matchesTags(notes.get(t.path).md));
   const week = open.filter((t) => inThisWeek(t.path));
   $('#cnt-week').textContent = week.length;
   $('#cnt-all').textContent = open.length;
@@ -438,6 +534,12 @@ function drawTasks() {
   const list = taskScope === 'week' ? week : open;
   const box = $('#tasks-list');
   box.textContent = '';
+  if (activeTags.size) {
+    const hint = document.createElement('div');
+    hint.className = 't-hint';
+    hint.textContent = 'Filtrado por etiqueta: ' + [...activeTags].map((k) => '#' + k).join(', ') + ' (se quita en la barra lateral).';
+    box.append(hint);
+  }
   if (!list.length) {
     const e = document.createElement('div');
     e.className = 't-empty';
@@ -727,6 +829,128 @@ async function sync() {
     if (again) { again = false; scheduleSync(800); }
   }
 }
+
+
+/* ====================== fijar ====================== */
+function updatePinButton() {
+  const n = current && notes.get(current);
+  const b = $('#btn-pin');
+  const on = !!(n && isPinned(n.md));
+  b.textContent = on ? '📌 Fijada' : 'Fijar';
+  b.title = on ? 'Quitar de las fijadas' : 'Fijar esta nota arriba de la barra lateral';
+  b.classList.toggle('btn-pin-on', on);
+}
+async function togglePin() {
+  await flushEdit();
+  const n = current && notes.get(current);
+  if (!n) return;
+  if (!bodyOf(n.md).trim()) { toast('Escribe algo en la nota antes de fijarla.', 2500); return; }
+  const pin = !isPinned(n.md);
+  n.md = withPin(bodyOf(n.md), pin);
+  n.updated = Date.now(); n.dirty = true;
+  await persist(n);
+  renderTree();
+  scheduleSync();
+  toast(pin ? 'Nota fijada arriba de la barra lateral.' : 'Nota quitada de las fijadas.', 2000);
+}
+$('#btn-pin').onclick = togglePin;
+
+/* ====================== exportar ====================== */
+function weekRangeLong(monStr) {
+  const mon = parseYmd(monStr), sun = new Date(mon);
+  sun.setDate(sun.getDate() + 6);
+  const a = mon.getMonth() === sun.getMonth() ? String(mon.getDate()) : mon.getDate() + ' de ' + MESES_L[mon.getMonth()];
+  return 'Semana del ' + a + ' al ' + sun.getDate() + ' de ' + MESES_L[sun.getMonth()] + ' de ' + sun.getFullYear();
+}
+function demoteHeadings(md) {
+  let fenced = false;
+  return md.split('\n').map((ln) => {
+    if (/^\s*```/.test(ln)) fenced = !fenced;
+    return !fenced && /^#{1,6}\s/.test(ln) ? '###' + ln : ln;
+  }).map((ln) => ln.replace(/^#{7,}\s/, '###### ')).join('\n');
+}
+function exportableNotes(weekKey) {
+  return [...notes.values()]
+    .filter((n) => !n.deleted && !n.draft && bodyOf(n.md).trim() && dateOf(n.path))
+    .filter((n) => weekKey === 'all' || ymd(mondayOf(parseYmd(dateOf(n.path)))) === weekKey)
+    .sort((a, b) => (sortKey(a.path) < sortKey(b.path) ? -1 : 1));
+}
+function buildExport(weekKey) {
+  const list = exportableNotes(weekKey);
+  const tagCount = new Map(), tagLabel = new Map();
+  let open = 0, done = 0;
+  for (const n of list) {
+    for (const [k, l] of tagsOf(n.md)) { tagCount.set(k, (tagCount.get(k) || 0) + 1); tagLabel.set(k, l); }
+    for (const ln of n.md.split('\n')) {
+      const m = ln.match(/^\s*(?:[-*]|\d+\.)\s+\[( |x|X)\]/);
+      if (m) m[1] === ' ' ? open++ : done++;
+    }
+  }
+  const tags = [...tagCount.keys()].sort((a, b) => tagCount.get(b) - tagCount.get(a)).map((k) => '#' + tagLabel.get(k) + ' (' + tagCount.get(k) + ')');
+  const out = [];
+  out.push('# Apuntes — ' + (weekKey === 'all' ? 'todas las notas' : weekRangeLong(weekKey)));
+  out.push('');
+  out.push('- Notas: ' + list.length);
+  out.push('- Etiquetas: ' + (tags.join(', ') || 'ninguna'));
+  out.push('- Casillas: ' + open + ' pendientes, ' + done + ' hechas');
+  out.push('');
+  let lastDay = null;
+  for (const n of list) {
+    const d = dateOf(n.path);
+    if (d !== lastDay) { out.push('## ' + fullDayLabel(d)); out.push(''); lastDay = d; }
+    out.push('### ' + timeOf(n.path) + ' · ' + (titleOf(n.md) || 'Sin título'));
+    out.push('');
+    let body = bodyOf(n.md).replace(/!\[[^\]]*\]\(([^)]*)\)/g, (m, u) => '[imagen: ' + u.split('/').pop() + ']');
+    const lines = body.split('\n');
+    const first = lines.findIndex((l) => l.trim());
+    if (first >= 0 && /^#{1,6}\s/.test(lines[first])) lines.splice(first, 1);   // el título ya está arriba
+    body = demoteHeadings(lines.join('\n')).trim();
+    if (body) { out.push(body); out.push(''); }
+  }
+  return out.join('\n').replace(/\n{3,}/g, '\n\n').trim() + '\n';
+}
+function exportFileName(weekKey) { return weekKey === 'all' ? 'apuntes-todas-las-notas.md' : 'apuntes-semana-' + weekKey + '.md'; }
+async function openExport() {
+  await flushEdit();
+  const weeks = new Set();
+  for (const n of notes.values()) if (!n.deleted && !n.draft && bodyOf(n.md).trim() && dateOf(n.path)) weeks.add(ymd(mondayOf(parseYmd(dateOf(n.path)))));
+  const sel = $('#exp-week');
+  sel.textContent = '';
+  const thisMon = ymd(mondayOf(new Date()));
+  const keys = [...weeks].sort().reverse();
+  if (!keys.includes(thisMon)) keys.unshift(thisMon);
+  for (const k of keys) {
+    const o = document.createElement('option');
+    o.value = k;
+    const cnt = exportableNotes(k).length;
+    o.textContent = (k === thisMon ? 'Esta semana — ' : '') + weekRangeLong(k).replace('Semana del ', '') + ' (' + cnt + (cnt === 1 ? ' nota)' : ' notas)');
+    sel.append(o);
+  }
+  const all = document.createElement('option');
+  all.value = 'all'; all.textContent = 'Todas las notas (' + exportableNotes('all').length + ')';
+  sel.append(all);
+  $('#exp-msg').textContent = ''; $('#exp-msg').className = 'msg';
+  $('#dlg-export').showModal();
+}
+function expMsg(t, cls) { const m = $('#exp-msg'); m.textContent = t; m.className = 'msg ' + (cls || ''); }
+$('#btn-export').onclick = openExport;
+$('#exp-close').onclick = () => $('#dlg-export').close();
+$('#exp-dl').onclick = () => {
+  const key = $('#exp-week').value;
+  if (!exportableNotes(key).length) { expMsg('Esa semana no tiene notas.', 'err'); return; }
+  const blob = new Blob([buildExport(key)], { type: 'text/markdown;charset=utf-8' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob); a.download = exportFileName(key);
+  document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  expMsg('Descargado: ' + exportFileName(key), 'ok');
+};
+$('#exp-copy').onclick = async () => {
+  const key = $('#exp-week').value;
+  if (!exportableNotes(key).length) { expMsg('Esa semana no tiene notas.', 'err'); return; }
+  try { await navigator.clipboard.writeText(buildExport(key)); expMsg('Texto copiado. Pégalo en un chat con Ctrl+V.', 'ok'); }
+  catch { expMsg('No pude copiar. Usa «Descargar».', 'err'); }
+};
 
 /* ====================== ajustes ====================== */
 const dlg = $('#dlg');
